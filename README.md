@@ -87,6 +87,14 @@ docker compose exec gateway bun index.ts webauth
 
 It waits up to 5 minutes for the session token and prints `ChatGPT login successful!` when done.
 
+Normally you do **not** need to run this after a rebuild. The browser profile
+(`free-web-ai_browser-data`) and the stored credentials (`free-web-ai_gateway-data`)
+are persistent volumes, and the gateway checks and refreshes its credentials from
+the browser session automatically on startup. Run `webauth` manually only if you
+cleared the browser profile or the gateway logs report that authorization is
+unavailable. Both volumes are declared external so `docker compose down -v` in
+either repo cannot delete them.
+
 ## Verify
 
 ```bash

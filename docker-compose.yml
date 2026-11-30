@@ -159,5 +159,7 @@ networks:
 volumes:
   gateway-data:
     name: free-web-ai_gateway-data
+    external: true
   browser-data:
     name: free-web-ai_browser-data
+    external: true
