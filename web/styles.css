@@ -139,8 +139,22 @@ pre {
   margin-top: 1rem;
 }
 
-#explain-downloads a {
+#explain-downloads a,
+#doc-results a {
   color: #38bdf8;
+}
+
+#doc-search-section {
+  margin-top: 1.2rem;
+  border-top: 1px solid #334155;
+  padding-top: 1rem;
+}
+
+#doc-results {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-top: 0.75rem;
 }
 
 #error-section,

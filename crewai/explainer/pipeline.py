@@ -12,13 +12,21 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
+from explainer.callgraph import build_call_graph, entry_points
 from explainer.chunker import Chunk, chunk_text
 from explainer.crew import (
     BLOCKS_RULES,
     LITERAL_RULES,
     build_chunk_crew,
+    build_dataflow_crew,
+    build_diagram_crew,
     build_integrator_crew,
     create_llm,
+)
+from explainer.guided import (
+    append_guides_to_overview,
+    build_guided_docs,
+    build_search_index,
 )
 from explainer.links import SlugRegistry, rel_link, slugify
 from explainer.models import (
@@ -45,7 +53,7 @@ from explainer.repo import (
     prioritize_files,
     validate_repo_url,
 )
-from explainer.symbols import SymbolIndex
+from explainer.symbols import SymbolDef, SymbolIndex
 
 logger = logging.getLogger("crewai-explainer")
 
@@ -303,8 +311,16 @@ class ExplainerPipeline:
                 relationships=relationships,
                 repo_name=_repo_name(request.repo_url),
             )
+            rich = request.mode == ExplainMode.WIKI and request.rich_docs
+            if rich and not job.cancel_requested:
+                self._enrich(job, results, files, index, relationships, request, outputs)
+
             if job.revisions:
                 outputs["changes.md"] = render_changes(job.revisions)
+            if rich:
+                outputs["search-index.json"] = build_search_index(
+                    outputs, _repo_name(request.repo_url)
+                )
 
             for relative, content in outputs.items():
                 path = job_directory(self.config.output_dir, job.job_id) / relative
@@ -581,6 +597,49 @@ class ExplainerPipeline:
             by_anchor[result.anchor] = result
         return [by_anchor[chunk.key] for chunk in chunks]
 
+    def _enrich(
+        self,
+        job: JobState,
+        results: list[ChunkResult],
+        files: list[FileInfo],
+        index: SymbolIndex,
+        relationships: list[str],
+        request: ExplainRequest,
+        outputs: dict[str, str],
+    ) -> None:
+        self._status(job, JobStatus.ENRICHING)
+        file_links, symbol_page, _ = wiki_slugs(files, index)
+
+        def llm_call(kind: str, inputs: dict[str, str]) -> str | None:
+            try:
+                if kind == "diagram":
+                    crew = build_diagram_crew(self._llm(), self.config.agent_timeout_sec)
+                else:
+                    crew = build_dataflow_crew(self._llm(), self.config.agent_timeout_sec)
+                return str(crew.kickoff(inputs=inputs))
+            except Exception:
+                logger.exception("Guided doc generation failed for %s in job %s", kind, job.job_id)
+                job.partial = True
+                return None
+
+        guided = build_guided_docs(
+            files=files,
+            index=index,
+            results=results,
+            relationships=relationships,
+            repo_name=_repo_name(request.repo_url),
+            file_links=file_links,
+            symbol_page=symbol_page,
+            edges=build_call_graph(files, index),
+            entries=entry_points(files),
+            llm_call=llm_call,
+        )
+        outputs.update(guided)
+        if "overview.md" in outputs:
+            outputs["overview.md"] = append_guides_to_overview(
+                outputs["overview.md"], guided, _repo_name(request.repo_url)
+            )
+
 
 def _safe_task(
     task: Callable[[Chunk, str], ChunkResult], chunk: Chunk, revision: str
@@ -602,6 +661,21 @@ def _repo_name(url: str) -> str:
     path = urlparse(url).path.rstrip("/")
     name = Path(path).name
     return name[:-4] if name.endswith(".git") else (name or "repository")
+
+
+def wiki_slugs(
+    files: list[FileInfo], index: SymbolIndex
+) -> tuple[dict[str, str], dict[str, str], list[SymbolDef]]:
+    file_slugs = SlugRegistry()
+    symbol_slugs = SlugRegistry()
+    file_links = {item.path: file_slugs.for_path(item.path) for item in files}
+    sorted_symbols = sorted(
+        index.definitions.values(), key=lambda item: (item.file, item.line, item.name)
+    )
+    symbol_page = {
+        symbol.name: symbol_slugs.for_path(symbol.name) for symbol in sorted_symbols
+    }
+    return file_links, symbol_page, sorted_symbols
 
 
 def assemble(
@@ -648,17 +722,8 @@ def _assemble_wiki(
     relationships: list[str],
     repo_name: str,
 ) -> dict[str, str]:
-    file_slugs = SlugRegistry()
-    symbol_slugs = SlugRegistry()
-    file_links = {item.path: file_slugs.for_path(item.path) for item in files}
+    file_links, symbol_page, sorted_symbols = wiki_slugs(files, index)
     file_index = {item.path: position for position, item in enumerate(files, start=1)}
-
-    sorted_symbols = sorted(
-        index.definitions.values(), key=lambda item: (item.file, item.line, item.name)
-    )
-    symbol_page = {
-        symbol.name: symbol_slugs.for_path(symbol.name) for symbol in sorted_symbols
-    }
 
     file_bodies: dict[str, list[str]] = {item.path: [] for item in files}
     for item in files:

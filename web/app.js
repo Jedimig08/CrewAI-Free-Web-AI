@@ -30,8 +30,13 @@ const explainTextEl = document.getElementById("explain-text");
 const explainDownloadsEl = document.getElementById("explain-downloads");
 const explainErrorSection = document.getElementById("explain-error-section");
 const explainErrorEl = document.getElementById("explain-error");
+const docSearchSection = document.getElementById("doc-search-section");
+const docSearchEl = document.getElementById("doc-search");
+const docResultsEl = document.getElementById("doc-results");
 let explainTimer = null;
 let currentJobId = null;
+let searchEntries = [];
+let searchJobId = null;
 
 function formatError(detail) {
   if (typeof detail === "string") return detail;
@@ -175,6 +180,52 @@ function renderDownloads(jobId, files) {
   }
 }
 
+function renderDocResults(query) {
+  docResultsEl.replaceChildren();
+  const term = (query || "").trim().toLowerCase();
+  const matches = searchEntries
+    .filter((entry) => {
+      if (!term) return true;
+      return [entry.title, entry.path, ...(entry.headings || []), entry.snippet]
+        .join(" ")
+        .toLowerCase()
+        .includes(term);
+    })
+    .slice(0, 30);
+
+  if (matches.length === 0) {
+    const empty = document.createElement("div");
+    empty.textContent = "No matching sections.";
+    docResultsEl.appendChild(empty);
+    return;
+  }
+
+  for (const entry of matches) {
+    const link = document.createElement("a");
+    link.href = fileHref(searchJobId, entry.path);
+    link.textContent = `${entry.title} — ${entry.path}`;
+    docResultsEl.appendChild(link);
+  }
+}
+
+async function loadSearchIndex(jobId, files) {
+  if (!files.includes("search-index.json")) {
+    docSearchSection.hidden = true;
+    return;
+  }
+  const raw = await fetchText(fileHref(jobId, "search-index.json"));
+  try {
+    const index = JSON.parse(raw || "{}");
+    searchEntries = Array.isArray(index.entries) ? index.entries : [];
+    searchJobId = jobId;
+    docSearchEl.value = "";
+    renderDocResults("");
+    docSearchSection.hidden = false;
+  } catch (err) {
+    docSearchSection.hidden = true;
+  }
+}
+
 async function pollExplain(jobId) {
   try {
     const data = await getJSON(`/api/explain/${jobId}`);
@@ -207,6 +258,7 @@ async function pollExplain(jobId) {
         explainErrorSection.hidden = true;
         explainTextEl.textContent = data.text || "";
         renderDownloads(jobId, data.files || []);
+        await loadSearchIndex(jobId, data.files || []);
         explainResultSection.hidden = false;
         if ((data.files || []).includes("changes.md")) {
           const changes = await fetchText(fileHref(jobId, "changes.md"));
@@ -234,6 +286,8 @@ explainForm.addEventListener("submit", async (event) => {
   explainResultSection.hidden = true;
   explainLiveSection.hidden = true;
   explainChangesSection.hidden = true;
+  docSearchSection.hidden = true;
+  searchEntries = [];
   explainStatusSection.hidden = false;
   explainStatusEl.textContent = "Starting...";
   setExplainBusy(true);
@@ -284,3 +338,5 @@ explainCancelBtn.addEventListener("click", async () => {
     showExplainError(err.message);
   }
 });
+
+docSearchEl.addEventListener("input", () => renderDocResults(docSearchEl.value));

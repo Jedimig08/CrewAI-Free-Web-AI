@@ -250,4 +250,5 @@ async def explain_file(job_id: str, file_path: str) -> FileResponse:
     target = (base / file_path).resolve()
     if not target.is_relative_to(base) or not target.is_file():
         raise HTTPException(status_code=404, detail="File not found in this job")
-    return FileResponse(target, media_type="text/markdown")
+    media_type = "application/json" if target.suffix == ".json" else "text/markdown"
+    return FileResponse(target, media_type=media_type)

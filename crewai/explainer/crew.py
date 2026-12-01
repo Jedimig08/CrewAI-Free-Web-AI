@@ -58,6 +58,50 @@ REVISIONS:
 Use an anchor exactly as written in the map. Write none if there are no revisions. Only revise where the map reveals something the original chunk could not know.
 """
 
+DIAGRAM_TASK_TEMPLATE = """\
+Turn an extracted call graph into ONE Mermaid sequence diagram.
+
+ENTRY FILE: {entry_file}
+
+CALL GRAPH:
+{call_graph}
+
+SYMBOL CONTEXT:
+{symbol_context}
+
+KNOWN RELATIONSHIPS:
+{relationships}
+
+Rules:
+- Use only names that appear in the call graph, symbol context or relationships.
+- Keep at most 12 messages.
+- Output ONLY a fenced code block starting with three backticks and the word mermaid,
+  containing a sequenceDiagram. No prose before or after it.
+"""
+
+DATAFLOW_TASK_TEMPLATE = """\
+Write a short data-flow guide from a compact symbol index and relationship notes.
+
+SYMBOL INDEX:
+{symbol_index}
+
+RELATIONSHIPS:
+{relationships}
+
+FILES:
+{files}
+
+Output ONLY Markdown with this exact structure:
+# Data flow
+## Overview
+one short paragraph
+## Key values
+- name: where it is defined and which files consume it
+## Flows
+1. one step of the chain per line
+Use backticks around names. Do not invent files or symbols. Do not add links.
+"""
+
 
 def _crewai():
     from crewai import Agent, Crew, LLM, Process, Task
@@ -127,6 +171,62 @@ def build_integrator_crew(llm, max_sec: int):
     )
     return Crew(
         agents=[integrator],
+        tasks=[task],
+        process=Process.sequential,
+        verbose=False,
+    )
+
+
+def build_diagram_crew(llm, max_sec: int):
+    Agent, Crew, _LLM, Process, Task = _crewai()
+    designer = Agent(
+        role="Diagram Designer",
+        goal="Turn a verified call graph into a concise Mermaid sequence diagram.",
+        backstory=(
+            "You draw diagrams only from the facts in the supplied call graph and never "
+            "invent participants or calls."
+        ),
+        llm=llm,
+        allow_delegation=False,
+        max_iter=2,
+        max_execution_time=max_sec,
+        verbose=False,
+    )
+    task = Task(
+        description=DIAGRAM_TASK_TEMPLATE,
+        expected_output="One fenced Mermaid sequenceDiagram block.",
+        agent=designer,
+    )
+    return Crew(
+        agents=[designer],
+        tasks=[task],
+        process=Process.sequential,
+        verbose=False,
+    )
+
+
+def build_dataflow_crew(llm, max_sec: int):
+    Agent, Crew, _LLM, Process, Task = _crewai()
+    explainer = Agent(
+        role="Data Flow Writer",
+        goal="Explain where values come from and how they move between files.",
+        backstory=(
+            "You write short, precise guides from a symbol index and never guess about "
+            "code you cannot see."
+        ),
+        llm=llm,
+        allow_delegation=False,
+        max_iter=2,
+        max_execution_time=max_sec,
+        verbose=False,
+    )
+    task = Task(
+        description=DATAFLOW_TASK_TEMPLATE,
+        expected_output="The exact Data flow Markdown structure.",
+        agent=explainer,
+    )
+    return Crew(
+        agents=[explainer],
         tasks=[task],
         process=Process.sequential,
         verbose=False,

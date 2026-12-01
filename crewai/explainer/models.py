@@ -23,6 +23,7 @@ class JobStatus(str, Enum):
     EXPLAINING = "explaining"
     CORRELATING = "correlating"
     REVISING = "revising"
+    ENRICHING = "enriching"
     ASSEMBLING = "assembling"
     COMPLETED = "completed"
     FAILED = "failed"
@@ -40,6 +41,7 @@ class ExplainRequest(BaseModel):
     max_files: int = Field(default=150, ge=1, le=500)
     focus_paths: list[str] | None = None
     live: bool = False
+    rich_docs: bool = True
 
 
 class JobProgress(BaseModel):

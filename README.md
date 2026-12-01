@@ -196,6 +196,7 @@ curl -H "Authorization: Bearer $CREWAI_API_KEY" \
 | `max_files` | `150` | Maximum files to read. |
 | `focus_paths` | `null` | Optional list of paths/subtrees to restrict the explanation to. |
 | `live` | `false` | Write `live.md` after each finished chunk so the file can be watched while it builds. |
+| `rich_docs` | `true` | Generate guided tours, sequence diagrams, a data-flow page and a search index (wiki mode only). |
 
 The response returns `job_id` and `poll_url` immediately. The status response
 includes `status`, `progress`, `elapsed_seconds`, `eta_seconds`, `partial`,
@@ -213,7 +214,12 @@ before/after text and the instruction behind each change.
 
 Wiki output contains `overview.md` (start-here reading order, relationship
 narrative, file map, Mermaid dependency graph), `files/*.md` and `symbols/*.md`
-with cross-links. Line-by-line output is a single `line-by-line.md`.
+with cross-links. With `rich_docs` enabled it also generates `guides/*.md`
+(step-by-step tours from each entry point), `diagrams/*.md` (Mermaid sequence
+diagrams built from an extracted call graph), `data-flow.md` (value provenance
+and flows) and `search-index.json` for the web UI's search box. The overview
+links to the tours and diagrams. Line-by-line output is a single
+`line-by-line.md`.
 
 Limits and worker counts are configured in `.env.example`; see the
 "Repo explainer" section there. `EXPLAIN_ALLOW_LOCAL=true` enables `file://`

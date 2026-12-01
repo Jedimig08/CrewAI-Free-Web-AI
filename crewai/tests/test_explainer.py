@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from explainer.callgraph import build_call_graph, entry_points, render_fallback_sequence
 from explainer.chunker import chunk_text
 from explainer.links import SlugRegistry, anchor_for, rel_link, slugify
 from explainer.models import (
@@ -21,6 +22,7 @@ from explainer.pipeline import (
     ExplainerPipeline,
     PipelineConfig,
     assemble,
+    wiki_slugs,
     assemble_live,
     elapsed_seconds,
     eta_seconds,
@@ -28,6 +30,11 @@ from explainer.pipeline import (
     load_job,
     render_changes,
     save_job,
+)
+from explainer.guided import (
+    build_guided_docs,
+    build_search_index,
+    extract_mermaid,
 )
 from explainer.refine import (
     build_correlation_map,
@@ -237,8 +244,6 @@ def test_job_persistence(tmp_path):
 
 
 def test_live_assembly_has_ordered_pending_placeholders():
-    from explainer.chunker import chunk_text
-
     files = [FileInfo("app.py", "line one\nline two\nline three\n")]
     chunks = chunk_text("app.py", files[0].text, chunk_lines=2, overlap=0)
     done = parse_chunk_output(
@@ -334,7 +339,7 @@ def test_pipeline_writes_live_file(monkeypatch, tmp_path):
 
     request = ExplainRequest(
         repo_url=repo.as_uri(), mode=ExplainMode.WIKI, live=True,
-        refine=False, max_workers=2,
+        refine=False, rich_docs=False, max_workers=2,
     )
     job = JobState(
         job_id="a" * 32, repo_url=request.repo_url, mode=request.mode,
@@ -368,7 +373,7 @@ def test_pipeline_cancel(monkeypatch, tmp_path):
 
     request = ExplainRequest(
         repo_url=repo.as_uri(), mode=ExplainMode.WIKI, live=True,
-        refine=False, max_workers=2,
+        refine=False, rich_docs=False, max_workers=2,
     )
     config = PipelineConfig(
         output_dir=output, model="fake", allow_local=True, max_workers=2,
@@ -409,7 +414,7 @@ def test_pipeline_revision_diff(monkeypatch, tmp_path):
 
     request = ExplainRequest(
         repo_url=repo.as_uri(), mode=ExplainMode.WIKI, refine=True,
-        live=False, max_workers=1,
+        live=False, rich_docs=False, max_workers=1,
     )
     job = JobState(
         job_id="c" * 32, repo_url=request.repo_url, mode=request.mode,
@@ -426,3 +431,90 @@ def test_pipeline_revision_diff(monkeypatch, tmp_path):
     changes = (output / job.job_id / "changes.md").read_text(encoding="utf-8")
     assert "Revised text." in changes
     assert "mention helper source" in changes
+
+
+def test_call_graph_and_entry_points():
+    files = [
+        FileInfo("app.py", "from util import helper\n\ndef main():\n    return helper()\n"),
+        FileInfo("util.py", "def helper():\n    return 1\n"),
+    ]
+    index = SymbolIndex.build(files)
+    edges = build_call_graph(files, index)
+
+    assert entry_points(files)[0].file == "app.py"
+    assert any(
+        edge.callee_name == "helper" and edge.callee_file == "util.py" for edge in edges
+    )
+
+    fallback = render_fallback_sequence(edges, "app.py")
+    assert "sequenceDiagram" in fallback
+    assert "main->>helper" in fallback
+
+
+def test_extract_mermaid():
+    assert "sequenceDiagram" in extract_mermaid(
+        "intro\n```mermaid\nsequenceDiagram\n A->>B: call\n```\nend"
+    )
+    assert extract_mermaid("no diagram here") is None
+
+
+def test_guided_docs_and_search_index():
+    import json
+
+    files = [
+        FileInfo("app.py", "from util import helper\n\ndef main():\n    return helper()\n"),
+        FileInfo("util.py", "def helper():\n    return 1\n"),
+    ]
+    index = SymbolIndex.build(files)
+    for item in files:
+        index.record_usage(item.path, item.text)
+    results = [
+        parse_chunk_output(
+            f"ANCHOR: {slug}-1\n## {item.path} lines 1-4\nPurpose: explanation.",
+            file=item.path,
+            start_line=1,
+            end_line=4,
+            expected_anchor=f"{slug}-1",
+        )
+        for slug, item in (("app-py", files[0]), ("util-py", files[1]))
+    ]
+    relationships = ["main calls helper"]
+    base = assemble(
+        results=results, files=files, index=index, mode=ExplainMode.WIKI,
+        relationships=relationships, repo_name="demo",
+    )
+    file_links, symbol_page, _ = wiki_slugs(files, index)
+
+    def fake_llm(kind, inputs):
+        if kind == "diagram":
+            return "```mermaid\nsequenceDiagram\n main->>helper: call\n```"
+        return (
+            "# Data flow\n## Overview\nValues move from util to app.\n"
+            "## Key values\n- helper\n## Flows\n1. main calls helper"
+        )
+
+    guided = build_guided_docs(
+        files=files,
+        index=index,
+        results=results,
+        relationships=relationships,
+        repo_name="demo",
+        file_links=file_links,
+        symbol_page=symbol_page,
+        edges=build_call_graph(files, index),
+        entries=entry_points(files),
+        llm_call=fake_llm,
+    )
+    assert "diagrams/app-py.md" in guided
+    assert "data-flow.md" in guided
+    assert "guides/app-py.md" in guided
+
+    combined = {**base, **guided}
+    for source, body in combined.items():
+        for target in LINK_PATTERN.findall(body):
+            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(source), target))
+            assert resolved in combined, f"{source} -> {target} missing"
+
+    index_json = json.loads(build_search_index(combined, "demo"))
+    assert index_json["count"] == len([p for p in combined if p.endswith(".md")])
+    assert any(entry["path"] == "overview.md" for entry in index_json["entries"])
