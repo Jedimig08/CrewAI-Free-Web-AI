@@ -1,5 +1,11 @@
 # CrewAI + Free Web AI
 
+An experimental Docker stack for running CrewAI agents through an
+OpenAI-compatible gateway backed by a logged-in browser session. It is a
+systems-integration project: service orchestration, server-side secret
+injection, streaming agent APIs, and a web UI — not a production deployment
+pattern.
+
 A four-service Docker stack:
 
 ```
@@ -32,14 +38,14 @@ The gateway uses `network_mode: "service:browser"`, so it shares the browser con
 - The two repos checked out side by side:
 
 ```
-~/Work/free-web-ai
-~/Work/CrewAI-Free-Web-AI
+./free-web-ai
+./CrewAI-Free-Web-AI
 ```
 
 ## Setup
 
 ```bash
-cd ~/Work/CrewAI-Free-Web-AI
+cd CrewAI-Free-Web-AI
 ./setup.sh
 ```
 
@@ -65,7 +71,7 @@ docker compose down
 Then start this stack:
 
 ```bash
-cd ~/Work/CrewAI-Free-Web-AI
+cd CrewAI-Free-Web-AI
 docker compose config
 docker compose up -d --build
 ```
@@ -81,7 +87,7 @@ If Compose warns that the volumes were "created for project `free-web-ai`", that
 3. In a terminal:
 
 ```bash
-cd ~/Work/CrewAI-Free-Web-AI
+cd CrewAI-Free-Web-AI
 docker compose exec gateway bun index.ts webauth
 ```
 
@@ -98,7 +104,7 @@ either repo cannot delete them.
 ## Verify
 
 ```bash
-cd ~/Work/CrewAI-Free-Web-AI
+cd CrewAI-Free-Web-AI
 set -a; . ./.env; set +a
 
 curl http://localhost:3457/health
